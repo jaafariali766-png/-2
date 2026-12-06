@@ -581,5 +581,6 @@ window.addEventListener('hashchange',()=>{render();window.scrollTo(0,0)});
 (async function boot(){
  await dbInit();
  render();
+ if(typeof XLSX==='undefined')setTimeout(()=>{loadScript('vendor/xlsx.full.min.js').catch(()=>{})},300);
  if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){navigator.serviceWorker.register('sw.js').catch(()=>{})}
 })();

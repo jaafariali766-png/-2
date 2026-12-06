@@ -240,7 +240,27 @@ function pageReport(id){
 }
 
 /* ============ تصدير Excel ============ */
-function xlsxOK(){if(typeof XLSX==='undefined'){toast('مكتبة Excel غير محمّلة');return false}return true}
+let _xl=null;
+function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=()=>res();s.onerror=()=>rej(new Error(src));document.head.appendChild(s)})}
+/* تحميل مكتبة Excel عند الحاجة: المحلية أولاً ثم CDN كاحتياط */
+function needXLSX(){
+ if(typeof XLSX!=='undefined')return Promise.resolve(true);
+ if(!_xl)_xl=loadScript('vendor/xlsx.full.min.js').catch(()=>loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js')).then(()=>true).catch(()=>false);
+ return _xl.then(ok=>{if(!ok||typeof XLSX==='undefined'){_xl=null;toast('تعذّر تحميل مكتبة Excel. تأكد من استخراج ملف ZIP كاملاً وأن مجلد vendor بجانب index.html (أو استعمل CSV)');return false}return true});
+}
+/* قارئ CSV مستقل (لا يحتاج أي مكتبة): يدعم الفواصل , ; والتبويب والاقتباس */
+function parseCSV(t){
+ t=t.replace(/^\uFEFF/,'');
+ const first=t.split(/\r?\n/)[0]||'';const d=[[';',(first.match(/;/g)||[]).length],[',',(first.match(/,/g)||[]).length],['\t',(first.match(/\t/g)||[]).length],['،',(first.match(/،/g)||[]).length]].sort((a,b)=>b[1]-a[1])[0][0];
+ const rows=[];let row=[],cur='',q=false;
+ for(let i=0;i<t.length;i++){const c=t[i];
+  if(q){if(c==='"'){if(t[i+1]==='"'){cur+='"';i++}else q=false}else cur+=c}
+  else if(c==='"')q=true;else if(c===d){row.push(cur);cur=''}
+  else if(c==='\n'||c==='\r'){if(c==='\r'&&t[i+1]==='\n')i++;row.push(cur);rows.push(row);row=[];cur=''}
+  else cur+=c}
+ if(cur!==''||row.length){row.push(cur);rows.push(row)}
+ return rows;
+}
 function sheetFrom(aoa){const ws=XLSX.utils.aoa_to_sheet(aoa);ws['!views']=[{RTL:true}];ws['!cols']=(aoa[0]||[]).map((_,i)=>({wch:Math.min(46,Math.max(10,...aoa.slice(0,60).map(r=>String(r[i]??'').length+2)))}));return ws}
 function saveWB(wb,name){try{XLSX.writeFile(wb,name);toast('تم تنزيل الملف')}catch(e){console.error(e);toast('تعذر إنشاء الملف')}}
 function sheetName(n,used){let b=String(n).replace(/[\\\/?*\[\]:]/g,' ').slice(0,28)||'ورقة',x=b,i=2;while(used.has(x)){x=b.slice(0,26)+' '+i++}used.add(x);return x}
@@ -335,14 +355,14 @@ function pageData(){
   <div class="row" style="margin-top:12px"><button class="btn primary" data-act="impRun" ${sel?'':'disabled'}>${ico('check')}استيراد المحدد (${sel})</button><button class="btn" data-act="impCancel">إلغاء</button></div></div>`;
  }
  return `<div class="ph"><div><h1>استيراد وتصدير البيانات</h1><p>Excel (XLSX) وCSV — بياناتك لا تغادر جهازك</p></div></div>
- <div class="grid g2 mb"><div class="card"><h3>${ico('up')}استيراد لائحة المتعلمين</h3><p class="mut">يدعم XLSX وXLS وCSV (بترميز UTF-8). تظهر معاينة قبل الاستيراد مع كشف المكررات والأخطاء.</p><div class="row"><label class="btn primary">${ico('up')}اختيار ملف<input type="file" accept=".xlsx,.xls,.csv,text/csv" data-chg="impFile" style="display:none"></label><button class="btn" data-act="impTemplate">${ico('down')}تحميل نموذج Excel جاهز</button></div></div>
+ <div class="grid g2 mb"><div class="card"><h3>${ico('up')}استيراد لائحة المتعلمين</h3><p class="mut">يدعم XLSX وXLS وCSV (بترميز UTF-8؛ ملفات CSV تُقرأ دون الحاجة إلى مكتبة). تظهر معاينة قبل الاستيراد مع كشف المكررات والأخطاء.</p><div class="row"><label class="btn primary">${ico('up')}اختيار ملف<input type="file" accept=".xlsx,.xls,.csv,text/csv" data-chg="impFile" style="display:none"></label><button class="btn" data-act="impTemplate">${ico('down')}تحميل نموذج Excel جاهز</button></div></div>
  <div class="card"><h3>${ico('down')}تصدير</h3><div class="row"><button class="btn" data-act="expStudents">لائحة المتعلمين (Excel)</button><button class="btn" data-act="expResults">نتائج التتبع والتقويمات (Excel)</button></div><p class="mut sm" style="margin-bottom:0">تصدير التقارير يتم من صفحة «التقارير» (PDF وExcel)، والنسخة الاحتياطية الكاملة (JSON) من «الإعدادات».</p></div></div>${prev}`;
 }
 const REPORT_ACT={
- rpExcel(){if(!xlsxOK())return;if(CUR_REPORT)exportReportXLSX(CUR_REPORT);else if(CUR_STUDENT)exportStudentXLSX(CUR_STUDENT.id,CUR_STUDENT.from,CUR_STUDENT.to);else toast('لا يوجد تقرير لتصديره')},
- impTemplate(){if(xlsxOK())templateXLSX()},
- expStudents(){if(xlsxOK())exportStudentsXLSX()},
- expResults(){if(xlsxOK())exportResultsXLSX()},
+ async rpExcel(){if(!await needXLSX())return;if(CUR_REPORT)exportReportXLSX(CUR_REPORT);else if(CUR_STUDENT)exportStudentXLSX(CUR_STUDENT.id,CUR_STUDENT.from,CUR_STUDENT.to);else toast('لا يوجد تقرير لتصديره')},
+ async impTemplate(){if(await needXLSX())templateXLSX()},
+ async expStudents(){if(await needXLSX())exportStudentsXLSX()},
+ async expResults(){if(await needXLSX())exportResultsXLSX()},
  impCancel(){ui.imp=null;render()},
  impRun(){
   const rows=ui.imp.rows.filter(r=>r.include&&!r.errors.length);
@@ -352,12 +372,15 @@ const REPORT_ACT={
 };
 const REPORT_CHG={
  impRow(el){ui.imp.rows[+el.dataset.i].include=el.checked;render()},
- impFile(el){
-  const f=el.files[0];if(!f||!xlsxOK())return;
+ async impFile(el){
+  const f=el.files[0];if(!f)return;
   const fin=aoa=>{try{const rows=mapImport(aoa);if(!rows.length){toast('الملف فارغ أو بلا بيانات');return}ui.imp={file:f.name,rows};render()}catch(e){console.error(e);toast('تعذر قراءة الملف')}};
   const r=new FileReader();
-  if(/\.csv$/i.test(f.name)){r.onload=()=>{const t=String(r.result).replace(/^﻿/,'');const wb=XLSX.read(t,{type:'string'});fin(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:''}))};r.readAsText(f,'UTF-8')}
-  else{r.onload=()=>{try{const wb=XLSX.read(r.result,{type:'array',cellDates:true});fin(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:''}))}catch(e){toast('ملف Excel غير صالح')}};r.readAsArrayBuffer(f)}
+  if(/\.csv$|\.txt$/i.test(f.name)){r.onload=()=>fin(parseCSV(String(r.result)));r.readAsText(f,'UTF-8')}
+  else{
+   if(!await needXLSX()){el.value='';return}
+   r.onload=()=>{try{const wb=XLSX.read(r.result,{type:'array',cellDates:true});fin(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:''}))}catch(e){toast('ملف Excel غير صالح')}};r.readAsArrayBuffer(f);
+  }
   el.value='';
  }
 };
